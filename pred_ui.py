@@ -1,94 +1,76 @@
+# pred_ui.py
 import streamlit as st
 import joblib
-import pandas as pd
-import numpy as np
+from predict_price import amount
 
-# Load model and encoders
-model = joblib.load("car_pred_model1.joblib")
-encoded = joblib.load("the_encoder1.joblib")
-
+st.set_page_config(page_title="Second Hand Car Price Prediction", layout="wide")
 st.title("🚗 Second Hand Car Price Prediction")
 
-company_model_map = {
-        'Mercedes-Benz': [' C Class', ' SLK', ' S Class', ' SL CLASS', ' G Class', ' GLE Class',
-                          ' GLA Class', ' A Class', ' B Class', ' GLC Class', ' C Class',
-                          ' E Class', ' GL Class', ' CLS Class', ' CLC Class', ' CLA Class',
-                          ' V Class', ' M Class', ' CL Class', ' GLS Class', ' GLB Class',
-                          ' X-CLASS', '180', ' CLK', ' R Class', '230', '220', '200'],
-        'Audi': [' A1', ' A6', ' A4', ' A3', ' Q3', ' Q5', ' A5', ' S4', ' Q2',
-                 ' A7', ' TT', ' Q7', ' RS6', ' RS3', ' A8', ' Q8', ' RS4', ' RS5',
-                 ' R8', ' SQ5', ' S8', ' SQ7', ' S3', ' S5', ' A2', ' RS7'],
-        'BMW': [' 5 Series', ' 6 Series', ' 1 Series', ' 7 Series', ' 2 Series',
-                ' 4 Series', ' X3', ' 3 Series', ' X5', ' X4', ' i3', ' X1', ' M4',
-                ' X2', ' X6', ' 8 Series', ' Z4', ' X7', ' M5', ' i8', ' M2',
-                ' M3', ' M6', ' Z3'],
-        'Ford': [' Fiesta', ' Focus', ' Puma', ' Kuga', ' EcoSport', ' C-MAX',
-                 ' Mondeo', ' Ka+', ' Tourneo Custom', ' S-MAX', ' B-MAX', ' Edge',
-                 ' Tourneo Connect', ' Grand C-MAX', ' KA', ' Galaxy', ' Mustang',
-                 ' Grand Tourneo Connect', ' Fusion', ' Ranger', ' Streetka',
-                 ' Escort', ' Transit Tourneo'],
-        'Hyundi': [' I20', ' Tucson', ' I10', ' IX35', ' I30', ' I40', ' Ioniq',
-                   ' Kona', ' Veloster', ' I800', ' IX20', ' Santa Fe', ' Accent',
-                   ' Terracan', ' Getz', ' Amica'],
-        'Skoda': [' Octavia', ' Citigo', ' Yeti Outdoor', ' Superb', ' Kodiaq',
-                  ' Rapid', ' Karoq', ' Fabia', ' Yeti', ' Scala', ' Roomster',
-                  ' Kamiq'],
-        'Toyota': [' GT86', ' Corolla', ' RAV4', ' Yaris', ' Auris', ' Aygo', ' C-HR',
-                   ' Prius', ' Avensis', ' Verso', ' Hilux', ' PROACE VERSO',
-                   ' Land Cruiser', ' Supra', ' Camry', ' Verso-S', ' IQ',
-                   ' Urban Cruiser'],
-        'Vauxhall': [' Corsa', ' Astra', ' Viva', ' Mokka', ' Mokka X', ' Crossland X',
-                     ' Zafira', ' Meriva', ' Zafira Tourer', ' Adam', ' Grandland X',
-                     ' Antara', ' Insignia', ' Ampera', ' GTC', ' Combo Life',
-                     ' Vivaro', ' Cascada', ' Kadjar', ' Agila', ' Tigra', ' Vectra'],
-        'Volkswagen': [' T-Roc', ' Golf', ' Passat', ' T-Cross', ' Polo', ' Tiguan',
-                       ' Sharan', ' Up', ' Scirocco', ' Beetle', ' Caddy Maxi Life',
-                       ' Caravelle', ' Touareg', ' Arteon', ' Touran', ' Golf SV',
-                       ' Amarok', ' Tiguan Allspace', ' Shuttle', ' Jetta', ' CC',
-                       ' California', ' Caddy Life', ' Caddy', ' Caddy Maxi', ' Eos',
-                       ' Fox']
-    }
+# Cache loading of artifacts so they are loaded once per session
+@st.cache_resource
+def load_artifacts():
+    artifacts = {}
+    artifacts["company_model"] = joblib.load("company&model.joblib")      # dict: company -> [models]
+    artifacts["one_hot_company"] = joblib.load("one_hot_encode.joblib")  # OneHotEncoder
+    artifacts["model_encoder"] = joblib.load("model_encoded.joblib")     # dict mapping model -> encoded value
+    artifacts["scaler"] = joblib.load("scaler_encode.joblib")            # fitted scaler
+    artifacts["model_final"] = joblib.load("best_xgb_model.joblib")         # trained model
+    return artifacts
 
-with st.form("car_input_form"):
-    st.subheader("Enter Car Details")
+art = load_artifacts()
+company_model = art["company_model"]
+one_hot_company = art["one_hot_company"]
+model_encoder = art["model_encoder"]
+scaler = art["scaler"]
+ml_model = art["model_final"]
 
-    # Company & Model Selection
-    company_list = sorted(company_model_map.keys())
-    selected_company = st.selectbox("Select Company", company_list)
-    model_list = sorted([m.strip() for m in company_model_map[selected_company]])
-    selected_model = st.selectbox("Select Model", model_list)
+# ---------- UI layout (no variable shadowing) ----------
+row1_col1, row1_col2, row1_col3 = st.columns(3)
+with row1_col1:
+    company = st.selectbox("Company of your car", list(company_model.keys()))
+with row1_col2:
+    car_model = st.selectbox("Model of your car", company_model[company])
+with row1_col3:
+    year = st.number_input("Year of purchase", min_value=1970, max_value=2070, step=1, value=2018)
 
-    # Categorical Inputs
-    fuel_type = st.selectbox("Fuel Type", ["Petrol", "Diesel", "Hybrid", "Electric", "Other"])
-    transmission = st.selectbox("Transmission", ["Manual", "Automatic", "Semi-Auto", "Other"])
+# -------- Row 2 --------
+row2_col1, row2_col2, row2_col3 = st.columns(3)
+with row2_col1:
+    transmission = st.selectbox("Transmission type", ['Automatic', 'Semi-Auto', 'Manual', 'Other'])
+with row2_col2:
+    mileage = st.number_input("Mileage of car", min_value=0, max_value=500000, step=1, value=50000)
+with row2_col3:
+    fuel_type = st.selectbox("Fuel Type", ['Diesel', 'Petrol', 'Hybrid', 'Electric', 'Other'])
 
-    # Numeric Inputs
-    col1, col2, col3, col4 = st.columns(4)
-    with col1:
-        tax = st.number_input("Tax (£)", min_value=0)
-        year = st.number_input("Year", min_value=2011, max_value=2020)
-    with col2:
-        engine_size = st.number_input("Engine Size (L)", min_value=0.0, step=0.1)
-    with col3:
-        mpg = st.number_input("Miles per Gallon", min_value=0.0, step=0.1)
-    with col4:
-        mileage = st.number_input("Mileage", min_value=1000, max_value=1000000)
+# -------- Row 3 --------
+row3_col1, row3_col2, row3_col3 = st.columns(3)
+with row3_col1:
+    engine_size = st.number_input("Engine size (Litres)", min_value=0.1, max_value=10.0, step=0.1, value=1.6)
+with row3_col2:
+    tax = st.number_input("Tax (£)", min_value=0.0, max_value=10000.0, step=1.0, value=150.0)
+with row3_col3:
+    mpg = st.number_input("Miles per gallon (mpg)", min_value=0.1, max_value=1000.0, step=0.1, value=35.0)
 
-    submitted = st.form_submit_button("Predict Price")
-
-if submitted:
-    # Create DataFrame for one-hot encoding
-    input_cat_df = pd.DataFrame([[selected_model.strip(), selected_company.strip(), fuel_type, transmission]],
-                                columns=["model", "Company", "fuelType", "transmission"])
-    # Encode categorical variables using the loaded encoder
-    encoded_cat = encoded.transform(input_cat_df)
-
-    # Create numeric input array
-    numeric_data = np.array([[year, mileage, engine_size, mpg, tax]])
-
-    # Combine categorical and numeric features
-    final_input = np.hstack([encoded_cat, numeric_data])
-
-    # Predict and display result
-    predicted_price = model.predict(final_input)[0]
-    st.success(f"Estimated Price: £{predicted_price:,.2f}")
+# ---------- Predict button ----------
+if st.button("Predict Price 💰"):
+    try:
+        with st.spinner("Predicting..."):
+            price = amount(
+                company=company,
+                model_name=car_model,
+                year=year,
+                mileage=mileage,
+                engine_size=engine_size,
+                mpg=mpg,
+                tax=tax,
+                transmission=transmission,
+                fuel_type=fuel_type,
+                one_hot_company=one_hot_company,
+                model_encoder=model_encoder,
+                scaler=scaler,
+                model_final=ml_model
+            )
+        st.success(f"Estimated Car Price: £{round(price,2)}")
+    except Exception as e:
+        st.error(f"Prediction failed: {e}")
+        raise
